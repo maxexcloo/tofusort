@@ -2,6 +2,7 @@ package sorter
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"slices"
 
@@ -16,11 +17,18 @@ type File struct {
 	Tokens hclsyntax.Tokens
 }
 
-// ParseFile normalises CRLF and lone CR line endings to LF, so sorted output
-// always uses LF.
+// ParseFile normalises line endings to LF without changing heredoc content.
 func ParseFile(content []byte) (*File, error) {
-	content = bytes.ReplaceAll(content, []byte("\r\n"), []byte("\n"))
-	content = bytes.ReplaceAll(content, []byte("\r"), []byte("\n"))
+	if bytes.ContainsRune(content, '\r') {
+		tokens, _ := hclsyntax.LexConfig(content, "", hcl.InitialPos)
+		for _, token := range tokens {
+			if token.Type == hclsyntax.TokenStringLit && bytes.ContainsRune(token.Bytes, '\r') {
+				return nil, fmt.Errorf("cannot normalise carriage returns inside a heredoc on line %d", token.Range.Start.Line)
+			}
+		}
+		content = bytes.ReplaceAll(content, []byte("\r\n"), []byte("\n"))
+		content = bytes.ReplaceAll(content, []byte("\r"), []byte("\n"))
+	}
 	file, diags := hclsyntax.ParseConfig(content, "", hcl.InitialPos)
 	if diags.HasErrors() {
 		return nil, fmt.Errorf("failed to parse HCL: %s", diags.Error())
@@ -32,10 +40,22 @@ func ParseFile(content []byte) (*File, error) {
 	return &File{Source: content, Body: file.Body.(*hclsyntax.Body), Tokens: tokens}, nil
 }
 
+var errFormatChangedTokens = errors.New("HCL formatting changed tokens; original file unchanged")
+
 // Formatting after adding the final newline also trims that line's trailing spaces.
-func format(source []byte) []byte {
+func format(source []byte) ([]byte, error) {
 	if len(source) > 0 && source[len(source)-1] != '\n' {
 		source = append(slices.Clip(source), '\n')
 	}
-	return hclwrite.Format(source)
+	formatted := hclwrite.Format(source)
+	if !bytes.Equal(source, formatted) {
+		before, _ := hclsyntax.LexConfig(source, "", hcl.InitialPos)
+		after, _ := hclsyntax.LexConfig(formatted, "", hcl.InitialPos)
+		if !slices.EqualFunc(before, after, func(a, b hclsyntax.Token) bool {
+			return a.Type == b.Type && bytes.Equal(a.Bytes, b.Bytes)
+		}) {
+			return nil, errFormatChangedTokens
+		}
+	}
+	return formatted, nil
 }

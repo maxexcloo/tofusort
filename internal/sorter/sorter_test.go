@@ -498,7 +498,7 @@ func TestSortPreservesComplexNestedExpressions(t *testing.T) {
 	}
 	for _, input := range inputs {
 		t.Run(input, func(t *testing.T) {
-			if result := verifyPreservation(t, []byte(input), Options{}); !bytes.Equal(result, format([]byte(input))) {
+			if result := verifyPreservation(t, []byte(input), Options{}); !bytes.Equal(result, mustFormat(t, []byte(input))) {
 				t.Fatalf("unsupported expression changed:\n%s", result)
 			}
 		})
