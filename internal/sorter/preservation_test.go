@@ -2,6 +2,7 @@ package sorter
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -17,16 +18,22 @@ import (
 
 func verifyPreservation(t testing.TB, input []byte, options Options) []byte {
 	t.Helper()
+	output, err := SortFile(input, options)
+	if err != nil {
+		t.Fatal(err)
+	}
+	verifySorted(t, input, output, options)
+	return output
+}
+
+func verifySorted(t testing.TB, input, output []byte, options Options) {
+	t.Helper()
 	file, err := ParseFile(input)
 	if err != nil {
 		t.Fatal(err)
 	}
 	before := bodySignature(file.Body, true)
 	comments := commentSignature(file)
-	output, err := SortFile(input, options)
-	if err != nil {
-		t.Fatal(err)
-	}
 	file, err = ParseFile(output)
 	if err != nil {
 		t.Fatal(err)
@@ -44,7 +51,6 @@ func verifyPreservation(t testing.TB, input []byte, options Options) []byte {
 	if !bytes.Equal(again, output) {
 		t.Fatalf("not idempotent:\n%s\nthen:\n%s", output, again)
 	}
-	return output
 }
 
 // Compare parsed structure independently of the sorter's source-edit machinery.
@@ -182,31 +188,27 @@ func TestExternalCorpus(t *testing.T) {
 	t.Logf("verified %d files without modifying the corpus", count)
 }
 
-// hasSpacedNumberTraversal reports a number literal followed by a separate dot,
-// such as `0 .0`. hclwrite.Format joins these into one number, changing meaning;
-// this upstream limitation is accepted, so fuzzing skips the input class.
-func hasSpacedNumberTraversal(tokens hclsyntax.Tokens) bool {
-	for i := 1; i < len(tokens); i++ {
-		if tokens[i-1].Type == hclsyntax.TokenNumberLit && tokens[i].Type == hclsyntax.TokenDot {
-			return true
-		}
-	}
-	return false
-}
-
 func FuzzSortPreservesStructure(f *testing.F) {
-	for _, seed := range []string{"#", "x=0 # preserve trailing spaces  ", `x = merge({ z = 1, a = 2 }, var.x)`, `variable "schema" { type = list(object({ z = string, a = number })) }`, "z=1\na=2\n", "x={z=1,a=2}\n", "x={z=1,a=2} # note\n", "x=[{z=1,a=2},3]\n", "x=<<EOT\nhello\nEOT\n"} {
+	for _, seed := range []string{"#", "x=0 # preserve trailing spaces  ", `x = merge({ z = 1, a = 2 }, var.x)`, `variable "schema" { type = list(object({ z = string, a = number })) }`, "z=1\na=2\n", "x={z=1,a=2}\n", "x={z=1,a=2} # note\n", "x=[{z=1,a=2},3]\n", "x=<<EOT\nhello\nEOT\n", "x=0 .0\n"} {
 		f.Add(seed)
 	}
 	f.Fuzz(func(t *testing.T, src string) {
 		if len(src) > 100000 {
 			t.Skip()
 		}
-		file, err := ParseFile([]byte(src))
-		if err != nil || hasSpacedNumberTraversal(file.Tokens) {
+		input := []byte(src)
+		if _, err := ParseFile(input); err != nil {
 			t.Skip()
 		}
-		verifyPreservation(t, []byte(src), Options{})
-		verifyPreservation(t, []byte(src), Options{IdentifiersFirst: true})
+		for _, options := range []Options{{}, {IdentifiersFirst: true}} {
+			output, err := SortFile(input, options)
+			if errors.Is(err, errFormatChangedTokens) {
+				continue
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			verifySorted(t, input, output, options)
+		}
 	})
 }

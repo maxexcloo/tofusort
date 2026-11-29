@@ -135,7 +135,7 @@ func TestIdentifiersFirst(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			output := verifyPreservation(t, []byte(tt.input), tt.options)
-			if want := format([]byte(tt.want)); !bytes.Equal(output, want) {
+			if want := mustFormat(t, []byte(tt.want)); !bytes.Equal(output, want) {
 				t.Fatalf("unexpected order:\n%s\nwant:\n%s", output, want)
 			}
 		})
@@ -203,7 +203,7 @@ func TestSortObjectsInsideExpressions(t *testing.T) {
 	for _, pair := range cases {
 		t.Run(pair[0], func(t *testing.T) {
 			output := verifyPreservation(t, []byte(pair[0]), Options{})
-			if !bytes.Equal(output, format([]byte(pair[1]))) {
+			if !bytes.Equal(output, mustFormat(t, []byte(pair[1]))) {
 				t.Fatalf("unexpected output:\n%s", output)
 			}
 		})
@@ -227,8 +227,10 @@ func TestAmbiguousInlineCommentKeepsPeerOrder(t *testing.T) {
 
 func TestMultilineObjectEntriesKeepCommas(t *testing.T) {
 	cases := map[string]string{
-		"x = {\n  b = 1,\n  a = 2,\n}\n":    "x = {\n  a = 2,\n  b = 1,\n}\n",
-		"x = {\n  b = 1, # B\n  a = 2\n}\n": "x = {\n  a = 2\n  b = 1, # B\n}\n",
+		"x = {\n  b = 1,\n  a = 2,\n}\n":         "x = {\n  a = 2,\n  b = 1,\n}\n",
+		"x = {\n  b = 1, # B\n  a = 2\n}\n":      "x = {\n  a = 2\n  b = 1, # B\n}\n",
+		"x = {\n  b = 1,\n  a = 2 /* A */,\n}\n": "x = {\n  a = 2 /* A */,\n  b = 1,\n}\n",
+		"x = {\n  b = 1 /* B */,\n  a = 2\n}\n":  "x = {\n  a = 2\n  b = 1 /* B */,\n}\n",
 	}
 	for input, expected := range cases {
 		testSorting(t, input, expected)

@@ -68,8 +68,10 @@ func SortFile(content []byte, options Options) ([]byte, error) {
 	}
 	d := &document{file: file, options: options}
 	d.body(file.Body, 0, len(file.Source), true, nil)
-	// Formatting only changes whitespace, so one parse validates both steps.
-	sorted := format(d.render(0, len(file.Source)))
+	sorted, err := format(d.render(0, len(file.Source)))
+	if err != nil {
+		return nil, err
+	}
 	if _, diags := hclsyntax.ParseConfig(sorted, "", hcl.InitialPos); diags.HasErrors() {
 		return nil, fmt.Errorf("sort produced invalid HCL; original file unchanged: %s", diags.Error())
 	}
@@ -151,7 +153,9 @@ func (d *document) expression(expr hclsyntax.Expression) {
 		case *hclsyntax.ObjectConsExpr:
 			objects = append(objects, node)
 		case *hclsyntax.TemplateExpr:
-			templates = append(templates, node.Range())
+			if !node.IsStringLiteral() {
+				templates = append(templates, node.Range())
+			}
 		case *hclsyntax.TemplateWrapExpr:
 			templates = append(templates, node.Range())
 		case *hclsyntax.TupleConsExpr:
@@ -240,7 +244,7 @@ func literalKey(expr hclsyntax.Expression) (string, bool) {
 
 // Attach same-line trailing comments and immediately preceding comment lines.
 // Detached comments remain fixed boundaries that entries cannot cross.
-func (d *document) attach(entries []entry, start, end int, object bool) []entry {
+func (d *document) attach(entries []entry, start, end int, object, inline bool) []entry {
 	for i := range entries {
 		next := end
 		if i+1 < len(entries) {
@@ -253,7 +257,8 @@ func (d *document) attach(entries []entry, start, end int, object bool) []entry 
 			if token.Range.End.Byte > next {
 				break
 			}
-			if token.Type != hclsyntax.TokenComment {
+			comment := token.Type == hclsyntax.TokenComment
+			if !comment && !(object && !inline && token.Type == hclsyntax.TokenComma) {
 				continue
 			}
 			gap := d.file.Source[entries[i].end:token.Range.Start.Byte]
@@ -261,12 +266,12 @@ func (d *document) attach(entries []entry, start, end int, object bool) []entry 
 				break
 			}
 			// A block comment between two entries on one line has no clear owner.
-			if i+1 < len(entries) && !bytes.Contains(d.file.Source[token.Range.Start.Byte:next], []byte("\n")) {
+			if comment && i+1 < len(entries) && !bytes.Contains(d.file.Source[token.Range.Start.Byte:next], []byte("\n")) {
 				entries[i].barrier = true
 				entries[i+1].barrier = true
 				break
 			}
-			if object {
+			if inline {
 				gap = bytes.ReplaceAll(gap, []byte(","), nil)
 			}
 			entries[i].content = append(entries[i].content, gap...)
@@ -326,18 +331,7 @@ func (d *document) reorder(start, end int, entries []entry, object bool) {
 		previous = item.end
 	}
 	inline = inline && !bytes.Contains(d.file.Source[previous:end], []byte("\n"))
-	if object && !inline {
-		// Newline-separated entries keep their own trailing comma.
-		for i := range entries {
-			gap := d.file.Source[entries[i].end:end]
-			if rest := bytes.TrimLeft(gap, " \t"); len(rest) > 0 && rest[0] == ',' {
-				comma := entries[i].end + len(gap) - len(rest) + 1
-				entries[i].content = append(entries[i].content, d.file.Source[entries[i].end:comma]...)
-				entries[i].end = comma
-			}
-		}
-	}
-	entries = d.attach(entries, start, end, object)
+	entries = d.attach(entries, start, end, object, inline)
 	var out bytes.Buffer
 	cursor := start
 	for first := 0; first < len(entries); {
