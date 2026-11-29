@@ -88,6 +88,18 @@ func TestExplicitUnsupportedFile(t *testing.T) {
 	}
 }
 
+func TestCheckReportsNonRegularFile(t *testing.T) {
+	dir := t.TempDir()
+	link := filepath.Join(dir, "directory.tf")
+	if err := os.Symlink(dir, link); err != nil {
+		t.Fatal(err)
+	}
+	err := runCheck(nil, []string{dir})
+	if err == nil || !strings.Contains(err.Error(), link+": expected a regular file") {
+		t.Fatalf("wanted a non-regular file error for %s, got %v", link, err)
+	}
+}
+
 func TestCheckAndDryRunDoNotMutate(t *testing.T) {
 	for _, recurse := range []bool{false, true} {
 		t.Run(fmt.Sprint(recurse), func(t *testing.T) {

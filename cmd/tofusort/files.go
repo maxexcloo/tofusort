@@ -30,20 +30,12 @@ func visitPath(path, action string, visit func(string) error) error {
 }
 
 func visitDirectory(dir, action string, visit func(string) error) error {
-	// WalkDir does not follow even an explicitly supplied directory symlink.
-	target, err := filepath.EvalSymlinks(dir)
-	if err != nil {
-		return fmt.Errorf("failed to resolve directory %s: %w", dir, err)
-	}
 	var errs []error
-	err = filepath.WalkDir(target, func(path string, d fs.DirEntry, err error) error {
-		if d != nil && d.IsDir() && path != target && (!recursive || d.Name() == ".git" || d.Name() == ".terraform") {
+	err := fs.WalkDir(os.DirFS(dir), ".", func(path string, d fs.DirEntry, err error) error {
+		if d != nil && d.IsDir() && path != "." && (!recursive || d.Name() == ".git" || d.Name() == ".terraform") {
 			return fs.SkipDir
 		}
-		// Report paths under the directory as supplied, not its resolved target.
-		if rel, relErr := filepath.Rel(target, path); relErr == nil {
-			path = filepath.Join(dir, rel)
-		}
+		path = filepath.Join(dir, filepath.FromSlash(path))
 		if err != nil {
 			errs = append(errs, fmt.Errorf("failed to access %s: %w", path, err))
 		} else if !d.IsDir() && isTerraformFile(path) {
@@ -62,6 +54,13 @@ func visitDirectory(dir, action string, visit func(string) error) error {
 func sortedContent(path string) ([]byte, []byte, error) {
 	if !isTerraformFile(path) {
 		return nil, nil, fmt.Errorf("unsupported file format (expected %s)", strings.Join(terraformExtensions, " or "))
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		return nil, nil, err
+	}
+	if !info.Mode().IsRegular() {
+		return nil, nil, errors.New("expected a regular file")
 	}
 	content, err := os.ReadFile(path)
 	if err != nil {
