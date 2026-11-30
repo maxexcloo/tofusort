@@ -10,7 +10,6 @@ import (
 
 	"github.com/hashicorp/hcl/v2"
 	"github.com/hashicorp/hcl/v2/hclsyntax"
-	"github.com/zclconf/go-cty/cty"
 )
 
 var blockTypeOrder = map[string]int{
@@ -48,12 +47,13 @@ type edit struct {
 	content    []byte
 }
 type entry struct {
-	start, end int
-	key        string
-	group      int
-	content    []byte
-	barrier    bool
-	block      bool
+	start, end   int
+	bareForStart int
+	key          string
+	group        int
+	content      []byte
+	barrier      bool
+	block        bool
 }
 type document struct {
 	file    *File
@@ -196,12 +196,17 @@ func (d *document) expression(expr hclsyntax.Expression) {
 				break
 			}
 			keys[key] = true
-			start, end := item.KeyExpr.Range().Start.Byte, item.ValueExpr.Range().End.Byte
+			keyRange := item.KeyExpr.Range()
+			start, end := keyRange.Start.Byte, item.ValueExpr.Range().End.Byte
 			group, sortKey := d.valueGroup(item.ValueExpr), key
 			if i := slices.Index(identifierKeys, key); listItems[object] && i >= 0 {
 				group, sortKey = groupLeading, fmt.Sprint(i)
 			}
-			entries = append(entries, entry{start: start, end: end, key: sortKey, group: group, content: d.render(start, end)})
+			peer := entry{start: start, end: end, key: sortKey, group: group, content: d.render(start, end)}
+			if key == "for" && bytes.Equal(d.file.Source[start:keyRange.End.Byte], []byte("for")) {
+				peer.bareForStart = start
+			}
+			entries = append(entries, peer)
 		}
 		// Computed and duplicate keys can make source order significant.
 		if sortable {
@@ -223,22 +228,14 @@ func literalKey(expr hclsyntax.Expression) (string, bool) {
 	if !ok || key.ForceNonLiteral {
 		return "", false
 	}
-	switch wrapped := key.Wrapped.(type) {
-	case *hclsyntax.ScopeTraversalExpr:
-		if len(wrapped.Traversal) != 1 {
-			return "", false
-		}
-	case *hclsyntax.TemplateExpr:
-		if !wrapped.IsStringLiteral() {
-			return "", false
-		}
-	default:
+	if name := hcl.ExprAsKeyword(key.Wrapped); name != "" {
+		return name, true
+	}
+	quoted, ok := key.Wrapped.(*hclsyntax.TemplateExpr)
+	if !ok || !quoted.IsStringLiteral() {
 		return "", false
 	}
-	value, diags := key.Value(nil)
-	if diags.HasErrors() || !value.IsKnown() || value.IsNull() || value.Type() != cty.String {
-		return "", false
-	}
+	value, _ := quoted.Value(nil)
 	return value.AsString(), true
 }
 
@@ -353,7 +350,15 @@ func (d *document) reorder(start, end int, entries []entry, object bool) {
 					}
 				}
 			}
-			out.Write(bytes.TrimSuffix(item.content, []byte("\n")))
+			content := bytes.TrimSuffix(item.content, []byte("\n"))
+			if first == 0 && i == 0 && item.bareForStart != 0 {
+				// A bare "for" immediately after the opening brace starts a comprehension.
+				offset := item.bareForStart - item.start
+				out.Write(content[:offset])
+				out.WriteString(`"for"`)
+				content = content[offset+len("for"):]
+			}
+			out.Write(content)
 		}
 		trailing := bytes.TrimLeft(d.file.Source[entries[last-1].end:end], " \t")
 		if bytes.HasSuffix(d.file.Source[entries[last-1].start:entries[last-1].end], []byte("\n")) ||

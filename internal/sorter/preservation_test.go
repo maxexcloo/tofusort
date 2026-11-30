@@ -99,6 +99,7 @@ func signature(v reflect.Value) string {
 			keys := make(map[string]bool)
 			unordered := true
 			for _, item := range value.Items {
+				keySignature := signature(reflect.ValueOf(item.KeyExpr))
 				key, diags := item.KeyExpr.Value(nil)
 				if diags.HasErrors() || !key.IsKnown() || key.IsNull() || key.Type() != cty.String {
 					unordered = false
@@ -107,8 +108,13 @@ func signature(v reflect.Value) string {
 						unordered = false
 					}
 					keys[key.AsString()] = true
+					keyExpr := item.KeyExpr.(*hclsyntax.ObjectConsKeyExpr)
+					quoted, _ := keyExpr.Wrapped.(*hclsyntax.TemplateExpr)
+					if hcl.ExprAsKeyword(keyExpr) != "" || (quoted != nil && quoted.IsStringLiteral()) {
+						keySignature = key.GoString()
+					}
 				}
-				items = append(items, signature(reflect.ValueOf(item.KeyExpr))+":"+signature(reflect.ValueOf(item.ValueExpr)))
+				items = append(items, keySignature+":"+signature(reflect.ValueOf(item.ValueExpr)))
 			}
 			if unordered {
 				sort.Strings(items)
