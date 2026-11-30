@@ -210,6 +210,21 @@ func TestSortObjectsInsideExpressions(t *testing.T) {
 	}
 }
 
+func TestSortObjectKeywordKeys(t *testing.T) {
+	cases := [][2]string{
+		{`x = { z = 1, for = 2 }`, `x = { "for" = 2, z = 1 }`},
+		{`x = { a = 0, z = 1, for = 2 }`, `x = { a = 0, for = 2, z = 1 }`},
+		{"x = {\n  # Z\n  z = 1\n  # For\n  for = 2\n}", "x = {\n  # For\n  \"for\" = 2\n  # Z\n  z = 1\n}"},
+		{"x = {\n  z = 1\n\n  # Section\n\n  y = 2\n  for = 3\n}", "x = {\n  z = 1\n\n  # Section\n\n  for = 3\n  y = 2\n}"},
+		{`x = { z = 0, true = 1, false = 2, null = 3, a = 4 }`, `x = { a = 4, false = 2, null = 3, true = 1, z = 0 }`},
+		{`x = { z = 0, true = 1, "true" = 2, a = 3 }`, `x = { z = 0, true = 1, "true" = 2, a = 3 }`},
+		{`x = { z = 0, (true) = 1, a = 2 }`, `x = { z = 0, (true) = 1, a = 2 }`},
+	}
+	for _, pair := range cases {
+		testSorting(t, pair[0], string(mustFormat(t, []byte(pair[1]))))
+	}
+}
+
 func TestInlineCommentDoesNotCaptureNextComment(t *testing.T) {
 	testSorting(t, "z = 1 # Z inline\n# A note\na = 2\n", "# A note\na = 2\nz = 1 # Z inline\n")
 }
