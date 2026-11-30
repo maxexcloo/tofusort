@@ -31,7 +31,7 @@ func visitPath(path, action string, visit func(string) error) error {
 
 func visitDirectory(dir, action string, visit func(string) error) error {
 	var errs []error
-	err := fs.WalkDir(os.DirFS(dir), ".", func(path string, d fs.DirEntry, err error) error {
+	_ = fs.WalkDir(os.DirFS(dir), ".", func(path string, d fs.DirEntry, err error) error {
 		if d != nil && d.IsDir() && path != "." && (!recursive || d.Name() == ".git" || d.Name() == ".terraform") {
 			return fs.SkipDir
 		}
@@ -45,9 +45,6 @@ func visitDirectory(dir, action string, visit func(string) error) error {
 		}
 		return nil
 	})
-	if err != nil {
-		errs = append(errs, err)
-	}
 	return errors.Join(errs...)
 }
 
