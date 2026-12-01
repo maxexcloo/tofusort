@@ -11,14 +11,14 @@ import (
 	"github.com/hashicorp/hcl/v2/hclwrite"
 )
 
-type File struct {
+type parsedFile struct {
 	Source []byte
 	Body   *hclsyntax.Body
 	Tokens hclsyntax.Tokens
 }
 
-// ParseFile normalises line endings to LF without changing heredoc content.
-func ParseFile(content []byte) (*File, error) {
+// parseFile normalises line endings to LF without changing heredoc content.
+func parseFile(content []byte) (*parsedFile, error) {
 	if bytes.ContainsRune(content, '\r') {
 		tokens, _ := hclsyntax.LexConfig(content, "", hcl.InitialPos)
 		for _, token := range tokens {
@@ -37,7 +37,7 @@ func ParseFile(content []byte) (*File, error) {
 	if diags.HasErrors() {
 		return nil, fmt.Errorf("failed to lex HCL: %s", diags.Error())
 	}
-	return &File{Source: content, Body: file.Body.(*hclsyntax.Body), Tokens: tokens}, nil
+	return &parsedFile{Source: content, Body: file.Body.(*hclsyntax.Body), Tokens: tokens}, nil
 }
 
 var errFormatChangedTokens = errors.New("HCL formatting changed tokens; original file unchanged")

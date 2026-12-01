@@ -25,7 +25,7 @@ last */
 
 other = 1
 `
-	file, err := ParseFile([]byte(input))
+	file, err := parseFile([]byte(input))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -43,7 +43,7 @@ func TestParseFileNormalisesLineEndings(t *testing.T) {
 		"a = 1\rb = 2\r\r\nc = 3\r": "a = 1\nb = 2\n\nc = 3\n",
 	}
 	for input, want := range tests {
-		file, err := ParseFile([]byte(input))
+		file, err := parseFile([]byte(input))
 		if err != nil {
 			t.Fatal(err)
 		}

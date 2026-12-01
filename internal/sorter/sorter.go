@@ -56,13 +56,13 @@ type entry struct {
 	block        bool
 }
 type document struct {
-	file    *File
+	file    *parsedFile
 	edits   []edit
 	options Options
 }
 
 func SortFile(content []byte, options Options) ([]byte, error) {
-	file, err := ParseFile(content)
+	file, err := parseFile(content)
 	if err != nil {
 		return nil, err
 	}
