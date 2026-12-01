@@ -28,13 +28,13 @@ func verifyPreservation(t testing.TB, input []byte, options Options) []byte {
 
 func verifySorted(t testing.TB, input, output []byte, options Options) {
 	t.Helper()
-	file, err := ParseFile(input)
+	file, err := parseFile(input)
 	if err != nil {
 		t.Fatal(err)
 	}
 	before := bodySignature(file.Body, true)
 	comments := commentSignature(file)
-	file, err = ParseFile(output)
+	file, err = parseFile(output)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -147,7 +147,7 @@ func signature(v reflect.Value) string {
 	}
 }
 
-func commentSignature(file *File) string {
+func commentSignature(file *parsedFile) string {
 	var comments []string
 	for _, token := range file.Tokens {
 		if token.Type == hclsyntax.TokenComment {
@@ -203,7 +203,7 @@ func FuzzSortPreservesStructure(f *testing.F) {
 			t.Skip()
 		}
 		input := []byte(src)
-		if _, err := ParseFile(input); err != nil {
+		if _, err := parseFile(input); err != nil {
 			t.Skip()
 		}
 		for _, options := range []Options{{}, {IdentifiersFirst: true}} {

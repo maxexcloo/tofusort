@@ -32,6 +32,7 @@ jobs:
         uses: maxexcloo/dotfiles/.github/actions/mise@main
         with:
           project-tools: true
+          # Renovate requires Node 24.
           tools: actionlint node@24 npm:renovate oxfmt
       - name: Run Checks
         run: mise run check
