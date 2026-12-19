@@ -9,12 +9,6 @@ configuration).
 go install github.com/maxexcloo/tofusort/cmd/tofusort@latest
 ```
 
-Or run the container image:
-
-```bash
-docker run --rm --user "$(id -u):$(id -g)" -v "$(pwd):/workspace" -w /workspace ghcr.io/maxexcloo/tofusort sort main.tf
-```
-
 ## Usage
 
 ```bash

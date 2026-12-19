@@ -1,6 +1,0 @@
-**/*.md
-**/*_test.go
-.git*
-.mise.toml
-/tofusort
-renovate.json5
