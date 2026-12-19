@@ -4,33 +4,3 @@ go = "latest"
 # Development
 [tasks.build]
 run = "go build -o tofusort ./cmd/tofusort"
-
-[tasks.check]
-depends = [
-  "check:actions",
-  "check:go",
-  "check:mise",
-  "check:oxfmt",
-  "check:updates",
-  "check:whitespace",
-  "test",
-]
-
-[tasks."check:go"]
-run = '''
-set -eu
-go vet ./...
-unformatted="$(gofmt -l .)"
-if [ -n "$unformatted" ]; then
-  echo "Files require gofmt:"
-  echo "$unformatted"
-  exit 1
-fi
-'''
-
-[tasks.fmt]
-depends = ["fmt:mise", "fmt:oxfmt"]
-run = "go fmt ./..."
-
-[tasks.test]
-run = "go test -vet=off ./..."

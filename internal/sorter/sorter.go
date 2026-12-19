@@ -57,7 +57,6 @@ type entry struct {
 }
 type document struct {
 	file    *parsedFile
-	edits   []edit
 	options Options
 }
 
@@ -67,8 +66,7 @@ func SortFile(content []byte, options Options) ([]byte, error) {
 		return nil, err
 	}
 	d := &document{file: file, options: options}
-	d.body(file.Body, 0, len(file.Source), true, nil)
-	sorted, err := format(d.render(0, len(file.Source)))
+	sorted, err := format(d.body(file.Body, 0, len(file.Source), true, nil))
 	if err != nil {
 		return nil, err
 	}
@@ -78,45 +76,50 @@ func SortFile(content []byte, options Options) ([]byte, error) {
 	return sorted, nil
 }
 
-func (d *document) render(start, end int) []byte {
-	if len(d.edits) == 0 {
+func renderEdits(source []byte, edits []edit, start, end int) []byte {
+	if len(edits) == 0 {
 		// Clip capacity so appending comments cannot overwrite the source.
-		return d.file.Source[start:end:end]
+		return source[start:end:end]
 	}
 	var out bytes.Buffer
 	cursor := start
-	for _, change := range d.edits {
+	for _, change := range edits {
 		if change.start < start || change.end > end {
 			continue
 		}
-		out.Write(d.file.Source[cursor:change.start])
+		out.Write(source[cursor:change.start])
 		out.Write(change.content)
 		cursor = change.end
 	}
-	out.Write(d.file.Source[cursor:end])
+	out.Write(source[cursor:end])
 	return out.Bytes()
 }
 
-func (d *document) replace(start, end int, content []byte) {
-	retained := d.edits[:0]
-	for _, change := range d.edits {
+func replaceEdit(edits []edit, start, end int, content []byte) []edit {
+	retained := edits[:0]
+	for _, change := range edits {
 		if change.start < start || change.end > end {
 			retained = append(retained, change)
 		}
 	}
-	d.edits = append(retained, edit{start, end, content})
-	slices.SortFunc(d.edits, func(a, b edit) int { return cmp.Compare(a.start, b.start) })
+	edits = append(retained, edit{start, end, content})
+	slices.SortFunc(edits, func(a, b edit) int { return cmp.Compare(a.start, b.start) })
+	return edits
 }
 
-func (d *document) body(body *hclsyntax.Body, start, end int, root bool, meta []string) {
+func (d *document) body(body *hclsyntax.Body, start, end int, root bool, meta []string) []byte {
 	var entries []entry
 	for name, attr := range body.Attributes {
-		d.expression(attr.Expr)
 		r := attr.Range()
-		content := d.render(r.Start.Byte, r.End.Byte)
-		group, key := d.valueGroup(attr.Expr), name
-		// The entry's rendered bytes already contain its child edits.
-		d.edits = d.edits[:0]
+		exprRange := attr.Expr.Range()
+		exprBytes := d.expression(attr.Expr)
+		content := d.file.Source[r.Start.Byte:r.End.Byte:r.End.Byte]
+		if exprBytes != nil {
+			content = slices.Concat(d.file.Source[r.Start.Byte:exprRange.Start.Byte], exprBytes, d.file.Source[exprRange.End.Byte:r.End.Byte])
+		} else {
+			exprBytes = d.file.Source[exprRange.Start.Byte:exprRange.End.Byte]
+		}
+		group, key := valueGroup(exprBytes), name
 		if i := slices.Index(meta, name); i >= 0 {
 			group, key = groupLeading, fmt.Sprint(i)
 		} else if meta != nil && name == "depends_on" {
@@ -129,10 +132,14 @@ func (d *document) body(body *hclsyntax.Body, start, end int, root bool, meta []
 		if root {
 			blockMeta = leadingMeta[block.Type]
 		}
-		d.body(block.Body, block.OpenBraceRange.End.Byte, block.CloseBraceRange.Start.Byte, false, blockMeta)
+		openEnd, closeStart := block.OpenBraceRange.End.Byte, block.CloseBraceRange.Start.Byte
+		bodyBytes := d.body(block.Body, openEnd, closeStart, false, blockMeta)
 		r := block.Range()
-		item := entry{start: r.Start.Byte, end: r.End.Byte, group: groupBlock, block: true, content: d.render(r.Start.Byte, r.End.Byte)}
-		d.edits = d.edits[:0]
+		content := d.file.Source[r.Start.Byte:r.End.Byte:r.End.Byte]
+		if len(block.Body.Attributes) > 0 || len(block.Body.Blocks) > 0 {
+			content = slices.Concat(d.file.Source[r.Start.Byte:openEnd], bodyBytes, d.file.Source[closeStart:r.End.Byte])
+		}
+		item := entry{start: r.Start.Byte, end: r.End.Byte, group: groupBlock, block: true, content: content}
 		if root {
 			priority, known := blockTypeOrder[block.Type]
 			item.group = groupRootBlock + priority
@@ -141,10 +148,10 @@ func (d *document) body(body *hclsyntax.Body, start, end int, root bool, meta []
 		}
 		entries = append(entries, item)
 	}
-	d.reorder(start, end, entries, false)
+	return d.reorder(start, end, entries, false)
 }
 
-func (d *document) expression(expr hclsyntax.Expression) {
+func (d *document) expression(expr hclsyntax.Expression) []byte {
 	var objects []*hclsyntax.ObjectConsExpr
 	var templates []hcl.Range
 	listItems := make(map[*hclsyntax.ObjectConsExpr]bool)
@@ -176,9 +183,13 @@ func (d *document) expression(expr hclsyntax.Expression) {
 		}
 		return nil
 	})
+	if len(objects) == 0 {
+		return nil
+	}
 	slices.SortFunc(objects, func(a, b *hclsyntax.ObjectConsExpr) int {
 		return cmp.Compare(b.Range().Start.Byte, a.Range().Start.Byte)
 	})
+	var edits []edit
 	for _, object := range objects {
 		r := object.Range()
 		if slices.ContainsFunc(templates, func(template hcl.Range) bool {
@@ -197,27 +208,33 @@ func (d *document) expression(expr hclsyntax.Expression) {
 			}
 			keys[key] = true
 			keyRange := item.KeyExpr.Range()
-			start, end := keyRange.Start.Byte, item.ValueExpr.Range().End.Byte
-			group, sortKey := d.valueGroup(item.ValueExpr), key
+			valRange := item.ValueExpr.Range()
+			start, end := keyRange.Start.Byte, valRange.End.Byte
+			group, sortKey := valueGroup(renderEdits(d.file.Source, edits, valRange.Start.Byte, valRange.End.Byte)), key
 			if i := slices.Index(identifierKeys, key); listItems[object] && i >= 0 {
 				group, sortKey = groupLeading, fmt.Sprint(i)
 			}
-			peer := entry{start: start, end: end, key: sortKey, group: group, content: d.render(start, end)}
+			peer := entry{start: start, end: end, key: sortKey, group: group, content: renderEdits(d.file.Source, edits, start, end)}
 			if key == "for" && bytes.Equal(d.file.Source[start:keyRange.End.Byte], []byte("for")) {
 				peer.bareForStart = start
 			}
 			entries = append(entries, peer)
 		}
 		// Computed and duplicate keys can make source order significant.
-		if sortable {
-			d.reorder(r.Start.Byte+1, r.End.Byte-1, entries, true)
+		if sortable && len(entries) > 0 {
+			reordered := d.reorder(r.Start.Byte+1, r.End.Byte-1, entries, true)
+			edits = replaceEdit(edits, r.Start.Byte+1, r.End.Byte-1, reordered)
 		}
 	}
+	if len(edits) == 0 {
+		return nil
+	}
+	r := expr.Range()
+	return renderEdits(d.file.Source, edits, r.Start.Byte, r.End.Byte)
 }
 
-func (d *document) valueGroup(expr hclsyntax.Expression) int {
-	r := expr.Range()
-	if bytes.Contains(d.render(r.Start.Byte, r.End.Byte), []byte("\n")) {
+func valueGroup(content []byte) int {
+	if bytes.ContainsRune(content, '\n') {
 		return groupMultiline
 	}
 	return groupSingleLine
@@ -315,9 +332,9 @@ func (d *document) attach(entries []entry, start, end int, object, inline bool) 
 	return entries
 }
 
-func (d *document) reorder(start, end int, entries []entry, object bool) {
+func (d *document) reorder(start, end int, entries []entry, object bool) []byte {
 	if len(entries) == 0 {
-		return
+		return d.file.Source[start:end:end]
 	}
 	slices.SortFunc(entries, func(a, b entry) int { return cmp.Compare(a.start, b.start) })
 	// Object layout follows the gaps around entries, not newlines inside values.
@@ -373,7 +390,7 @@ func (d *document) reorder(start, end int, entries []entry, object bool) {
 		first = last
 	}
 	out.Write(d.file.Source[cursor:end])
-	d.replace(start, end, out.Bytes())
+	return out.Bytes()
 }
 
 func whitespace(src []byte, object bool) bool {

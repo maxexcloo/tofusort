@@ -1,63 +1,43 @@
 # tofusort
 
-Sorts OpenTofu and Terraform HCL files. It handles `.tf` and `.tfvars` files, but
-not JSON configuration.
+Sorts OpenTofu and Terraform HCL files (`.tf` and `.tfvars`, not JSON
+configuration).
 
 ## Installation
-
-```bash
-mise install
-mise run build
-./tofusort --help
-```
-
-Or install it without cloning:
 
 ```bash
 go install github.com/maxexcloo/tofusort/cmd/tofusort@latest
 ```
 
+Or run the container image:
+
+```bash
+docker run --rm --user "$(id -u):$(id -g)" -v "$(pwd):/workspace" -w /workspace ghcr.io/maxexcloo/tofusort sort main.tf
+```
+
 ## Usage
 
 ```bash
-# Sort a file or directory
-./tofusort sort main.tf
-
-# Sort directories recursively
-./tofusort sort -r ./modules
-
-# Report changes without writing
-./tofusort sort --dry-run main.tf
-
-# Check sorting and formatting without writing
-./tofusort check main.tf
-
-# Put type, name and id first in list-item objects
-./tofusort sort --identifiers-first main.tf
-./tofusort check --identifiers-first main.tf
+tofusort sort [-r] [--dry-run] [--identifiers-first] <path>...
+tofusort check [-r] [--identifiers-first] <path>...
 ```
 
-`check` exits non-zero for unsorted, invalid or inaccessible inputs.
+Run `tofusort --help` for flag descriptions. `check` exits non-zero for
+unsorted, invalid or inaccessible inputs.
 
 ## Sorting Rules
 
 In top-level `data`, `module`, `provider` and `resource` blocks, leading
-meta-arguments such as `source`, `count` and `for_each` come first and
-`depends_on` follows the other attributes. Other attributes and literal object
-keys sort alphabetically, single-line values before multiline ones, followed by
-nested blocks in their original order. List elements, function arguments and
-objects with computed keys keep their order.
+meta-arguments (`source`, `version`, `count`, `for_each`, `provider`) come first
+and `depends_on` follows the other attributes. Other attributes and literal
+object keys sort alphabetically, single-line values before multiline ones,
+followed by nested blocks in their original order. List elements, function
+arguments and objects with computed keys keep their order.
 
 Top-level blocks are ordered `terraform`, `provider`, `variable`, `locals`,
 `data`, `resource`, `module`, `output`, then by label; unknown block types stay
 in place. Comments stay with the entry they precede or trail, and detached
 comments act as boundaries that entries never cross.
-
-## Docker
-
-```bash
-docker run --rm --user "$(id -u):$(id -g)" -v "$(pwd):/workspace" -w /workspace ghcr.io/maxexcloo/tofusort sort main.tf
-```
 
 ## Development
 
@@ -65,6 +45,8 @@ Install the [shared Mise configuration](https://github.com/maxexcloo/dotfiles#sh
 before running local Mise tasks.
 
 ```bash
+mise install
+mise run build
 mise run check
 mise run fmt
 
