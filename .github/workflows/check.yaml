@@ -26,6 +26,6 @@ jobs:
         uses: maxexcloo/dotfiles/.github/actions/mise@main
         with:
           project-tools: true
-          tools: actionlint node npm:renovate oxfmt
+          tools: arbitre node npm:renovate oxfmt
       - name: Run Checks
         run: mise run check
